@@ -55,10 +55,9 @@ data:
       # allowPrivilegeEscalation + SETUID/SETGID/CHOWN: required by newuidmap/newgidmap
       # so rootless Podman can write uid_map when creating nested container user namespaces.
       # proc_mount: sets procMount:Unmasked so CRI-O doesn't mask /proc for the
-      # nested container's private PID namespace.  TOML key is "proc_mount" (not
-      # "proc_mount_type").  The procmount-webhook (09-webhook.yaml) is a belt-and-
-      # suspenders fallback that injects it via MutatingAdmissionWebhook in case the
-      # runner zeroes the field during internal security context reconstruction.
+      # nested container's private PID namespace. TOML key is "proc_mount" (not
+      # "proc_mount_type"). Confirmed sufficient in GitLab Runner 19.6+ — no
+      # MutatingAdmissionWebhook required.
       [runners.kubernetes.build_container_security_context]
         allow_privilege_escalation = true
         proc_mount = "Unmasked"

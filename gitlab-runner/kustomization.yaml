@@ -15,4 +15,3 @@ resources:
   # To create: oc create secret generic gitlab-runner-token \
   #   --from-literal=runner-token='glrt-...' -n gitlab --dry-run=client -o yaml | oc apply -f -
   - 08-deployment.yaml
-  - 09-webhook.yaml
