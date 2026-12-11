@@ -1,0 +1,16 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: gitlab-ce
+  namespace: gitlab
+spec:
+  host: gitlab.apps.ocp4.klaassen.click
+  to:
+    kind: Service
+    name: gitlab-ce
+    weight: 100
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

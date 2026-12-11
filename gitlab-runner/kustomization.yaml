@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - 01-serviceaccount-manager.yaml
+  - 02-serviceaccount-jobs.yaml
+  - 02b-scc-jobs.yaml
+  - 02c-scc-clusterrole.yaml
+  - 03-scc-clusterrolebinding-jobs.yaml
+  - 04-role.yaml
+  - 05-rolebinding.yaml
+  - 06-configmap.yaml
+  # 07-secret.yaml is intentionally excluded from kustomize — the secret is managed
+  # out-of-band to prevent 'oc apply -k' from overwriting the real runner token.
+  # To create: oc create secret generic gitlab-runner-token \
+  #   --from-literal=runner-token='glrt-...' -n gitlab --dry-run=client -o yaml | oc apply -f -
+  - 08-deployment.yaml
+  - 09-webhook.yaml

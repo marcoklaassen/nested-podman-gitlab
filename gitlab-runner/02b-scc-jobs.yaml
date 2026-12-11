@@ -1,0 +1,76 @@
+# Custom SCC for GitLab Runner job pods needing nested container capabilities.
+#
+# Mirrors the built-in nested-container SCC but without
+# `userNamespaceLevel: RequirePodLevel` — that field is an OCP-level enforcement
+# mechanism; the equivalent is now configured directly in the Runner via
+# `host_users = false` in [runners.kubernetes] (GitLab Runner 19.6+).
+#
+# Security model: job pods run in their own Linux user namespace (hostUsers:false
+# set by the Runner). Inside that user namespace the pod appears as root, so
+# container_engine_t processes can mount proc for nested container namespaces.
+# SETUID/SETGID are needed for newuidmap/newgidmap. seccompProfiles: ['*']
+# allows Unconfined seccomp so the mount syscall is not blocked.
+#
+# Apply with: oc apply -f 02b-scc-jobs.yaml
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: gitlab-runner-nested
+  annotations:
+    kubernetes.io/description: >-
+      SCC for GitLab Runner job pods with nested-container capabilities.
+      Allows SETUID/SETGID (for newuidmap/newgidmap), container_engine_t SELinux
+      type, and privilege escalation. hostUsers:false is set by the Runner itself
+      (host_users = false in config.toml, requires GitLab Runner 19.6+).
+allowHostDirVolumePlugin: false
+allowHostIPC: false
+allowHostNetwork: false
+allowHostPID: false
+allowHostPorts: false
+allowPrivilegeEscalation: true
+allowPrivilegedContainer: false
+allowedCapabilities:
+  - SETUID
+  - SETGID
+  - CHOWN
+# Allow procMount: Unmasked so the build container can expose a clean /proc
+# to rootless Podman, enabling nested proc mounts without --pid=host.
+allowedProcMountTypes:
+  - Unmasked
+defaultAddCapabilities: null
+requiredDropCapabilities: null
+# RunAsAny: don't inject a fsGroup. With hostUsers:false the pod is in its own
+# user namespace (UID/GID 0-65535 inside), so a namespace-range GID like
+# 1000830000 is not representable inside the user namespace and causes CRI-O to
+# fail with EINVAL on setgroups at container create time.
+fsGroup:
+  type: RunAsAny
+groups: []
+users: []
+readOnlyRootFilesystem: false
+# RunAsAny: don't inject a runAsUser. With hostUsers:false (user namespace),
+# only UIDs 0-65535 exist inside the pod. Injecting runAsUser:1000830000 from
+# MustRunAsRange causes CRI-O to fail with EINVAL/timeout at container create
+# time because 1000830000 is not representable inside the user namespace.
+# The user namespace itself provides host-UID isolation (0 inside → 1000830000
+# outside), so MustRunAsRange adds no security benefit here.
+runAsUser:
+  type: RunAsAny
+userNamespaceLevel: RequirePodLevel
+seLinuxContext:
+  type: MustRunAs
+  seLinuxOptions:
+    type: container_engine_t
+seccompProfiles:
+  - '*'
+supplementalGroups:
+  type: RunAsAny
+volumes:
+  - configMap
+  - csi
+  - downwardAPI
+  - emptyDir
+  - ephemeral
+  - persistentVolumeClaim
+  - projected
+  - secret

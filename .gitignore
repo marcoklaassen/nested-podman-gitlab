@@ -1,0 +1,12 @@
+# Presentations and exports
+*.html
+*.pdf
+*.pptx
+*.keynote
+
+# macOS
+.DS_Store
+
+# Editor
+.idea/
+*.swp

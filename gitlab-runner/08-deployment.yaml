@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitlab-runner
+  namespace: gitlab
+  labels:
+    app: gitlab-runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gitlab-runner
+  template:
+    metadata:
+      labels:
+        app: gitlab-runner
+    spec:
+      serviceAccountName: gitlab-runner-manager
+      tolerations:
+        - key: node.kubernetes.io/disk-pressure
+          operator: Exists
+          effect: NoSchedule
+      # Init: substitute the runner token into config.toml before starting
+      initContainers:
+        - name: init-config
+          image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              RUNNER_TOKEN=$(cat /runner-secret/runner-token)
+              sed "s/__RUNNER_TOKEN__/${RUNNER_TOKEN}/g" \
+                /runner-config/config.toml > /etc/gitlab-runner/config.toml
+              echo "Runner config written."
+          volumeMounts:
+            - name: runner-config-template
+              mountPath: /runner-config
+            - name: runner-secret
+              mountPath: /runner-secret
+            - name: runner-config
+              mountPath: /etc/gitlab-runner
+      containers:
+        - name: gitlab-runner
+          image: registry.gitlab.com/gitlab-org/gitlab-runner:v19.6.2
+          command:
+            - gitlab-runner
+            - run
+            - --config
+            - /etc/gitlab-runner/config.toml
+          volumeMounts:
+            - name: runner-config
+              mountPath: /etc/gitlab-runner
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            exec:
+              command:
+                - gitlab-runner
+                - verify
+                - --config
+                - /etc/gitlab-runner/config.toml
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            failureThreshold: 5
+      volumes:
+        - name: runner-config-template
+          configMap:
+            name: gitlab-runner-config
+        - name: runner-secret
+          secret:
+            secretName: gitlab-runner-token
+        # Writable volume for the processed config (token substituted)
+        - name: runner-config
+          emptyDir: {}

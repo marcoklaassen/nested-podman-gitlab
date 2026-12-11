@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitlab-ce
+  namespace: gitlab
+  labels:
+    app: gitlab-ce
+spec:
+  replicas: 1
+  # Recreate ensures the old pod is fully terminated before the new one starts.
+  # GitLab CE uses NFS PVCs that cannot be accessed by two pods simultaneously.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gitlab-ce
+  template:
+    metadata:
+      labels:
+        app: gitlab-ce
+    spec:
+      serviceAccountName: gitlab-ce
+      # GitLab CE needs to run as root internally (Omnibus manages multiple services)
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: gitlab-ce
+          image: gitlab/gitlab-ce:17.11.0-ce.0
+          env:
+            - name: GITLAB_OMNIBUS_CONFIG
+              value: |
+                external_url 'https://gitlab.apps.ocp4.klaassen.click'
+                gitlab_rails['initial_root_password'] = 'Nst3dP0dman#Ocp4!'
+                gitlab_rails['gitlab_shell_ssh_port'] = 2222
+                # OpenShift Route terminates TLS; nginx must serve plain HTTP internally
+                nginx['listen_port'] = 80
+                nginx['listen_https'] = false
+                nginx['proxy_set_headers'] = {
+                  "X-Forwarded-Proto" => "https",
+                  "X-Forwarded-Ssl" => "on"
+                }
+                # Reduce memory footprint for single-node cluster
+                puma['worker_processes'] = 2
+                sidekiq['max_concurrency'] = 10
+                prometheus_monitoring['enable'] = false
+                postgresql['shared_buffers'] = '256MB'
+                postgresql['max_worker_processes'] = 4
+                redis['enable'] = true
+                # Disable features not needed for demo
+                gitlab_pages['enable'] = false
+                registry['enable'] = false
+                mattermost['enable'] = false
+          ports:
+            - containerPort: 80
+              name: http
+            - containerPort: 443
+              name: https
+            - containerPort: 22
+              name: ssh
+          volumeMounts:
+            - name: gitlab-config
+              mountPath: /etc/gitlab
+            - name: gitlab-logs
+              mountPath: /var/log/gitlab
+            - name: gitlab-data
+              mountPath: /var/opt/gitlab
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "500m"
+            limits:
+              memory: "8Gi"
+              cpu: "4"
+          # Exec probes curl localhost directly (nginx server_name matches 'localhost'
+          # but not the pod IP that httpGet probes send as Host header).
+          # startupProbe: 90 × 20s = 30 min window for gitlab-ctl reconfigure.
+          startupProbe:
+            exec:
+              command: ["/bin/sh", "-c", "curl -sf http://localhost/-/health | grep -q 'GitLab OK'"]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 90
+            timeoutSeconds: 15
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "curl -sf http://localhost/-/readiness | grep -q 'master_check'"]
+            periodSeconds: 15
+            failureThreshold: 10
+            timeoutSeconds: 15
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "curl -sf http://localhost/-/liveness"]
+            periodSeconds: 30
+            failureThreshold: 10
+            timeoutSeconds: 15
+      volumes:
+        - name: gitlab-config
+          persistentVolumeClaim:
+            claimName: gitlab-config
+        - name: gitlab-logs
+          persistentVolumeClaim:
+            claimName: gitlab-logs
+        - name: gitlab-data
+          persistentVolumeClaim:
+            claimName: gitlab-data

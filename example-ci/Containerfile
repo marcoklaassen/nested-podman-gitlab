@@ -1,0 +1,67 @@
+# Builder image for Quarkus + Testcontainers CI jobs with nested Podman.
+# Build: podman build -t image-registry.openshift-image-registry.svc:5000/gitlab/podman-builder:latest .
+# or via OCP BuildConfig (see ocp-build.yaml).
+#
+# Security model (DevSpaces nested-container blueprint):
+#   - Pod: hostUsers:false (OCP user namespace, UIDs 0-65535 inside)
+#   - Build container: uid=1000 (rootless Podman inside the user namespace)
+#   - SELinux type: container_engine_t
+#   - Caps: SETUID/SETGID (for newuidmap/newgidmap)
+#   - Nested containers: --pid=host bypasses the proc-mount restriction in
+#     double-nested user namespaces on RHEL/OCP kernels
+FROM registry.access.redhat.com/ubi9/ubi:latest
+
+# Install Java 21, Maven, Podman stack, and utilities needed for nested containers
+RUN dnf install -y --nodocs \
+      java-21-openjdk-devel \
+      maven \
+      podman \
+      buildah \
+      skopeo \
+      fuse-overlayfs \
+      shadow-utils \
+      passt \
+      crun \
+      python3 \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf
+
+# File capabilities so newuidmap/newgidmap can map UIDs for nested containers
+# even without being setuid-root on the host.
+RUN setcap cap_setuid+ep /usr/bin/newuidmap \
+ && setcap cap_setgid+ep /usr/bin/newgidmap
+
+# Create the builder user at uid=1000.
+# Subordinate UID/GID ranges for rootless Podman container user namespaces:
+#   range 1:999   → uids  1-999  (before builder uid=1000)
+#   range 1001:64534 → uids 1001-65534 (after builder uid=1000)
+# Both ranges stay within the pod user namespace (0-65535) and exclude uid=1000.
+# IMPORTANT: useradd auto-adds builder:100000:65536 to /etc/subuid via login.defs,
+# but uid 100000+ is outside the pod user namespace (0-65535). Those entries make
+# newuidmap fail with EPERM. Overwrite (>) rather than append (>>) to ensure only
+# the valid in-namespace ranges are present.
+RUN useradd -u 1000 -m -s /bin/bash builder \
+ && printf 'builder:1:999\nbuilder:1001:64534\n' > /etc/subuid \
+ && printf 'builder:1:999\nbuilder:1001:64534\n' > /etc/subgid
+
+# Podman/Buildah configuration for rootless nested container operation.
+RUN mkdir -p /home/builder/.config/containers
+COPY containers.conf /home/builder/.config/containers/containers.conf
+RUN chown -R builder:builder /home/builder/.config \
+ && chmod 755 /home/builder
+
+# Make /etc/subuid, /etc/subgid, and /etc/passwd world-writable so the
+# entrypoint can register the OpenShift-assigned runtime UID without root.
+RUN chmod 666 /etc/subuid /etc/subgid /etc/passwd
+
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+USER 1000
+WORKDIR /home/builder
+
+ENV BUILDAH_ISOLATION=chroot
+ENV HOME=/home/builder
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["bash"]

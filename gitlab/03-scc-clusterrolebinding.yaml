@@ -1,0 +1,14 @@
+# GitLab CE Omnibus runs internal services as root (UID 0), requiring anyuid SCC.
+# The ClusterRole system:openshift:scc:<name> is auto-created by OpenShift for every SCC.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gitlab-ce-anyuid
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:anyuid
+subjects:
+  - kind: ServiceAccount
+    name: gitlab-ce
+    namespace: gitlab

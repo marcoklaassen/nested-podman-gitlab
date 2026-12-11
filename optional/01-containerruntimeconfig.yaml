@@ -1,0 +1,19 @@
+# NOT NEEDED on OCP 4.17+ — crun has been the default OCI runtime since OCP 4.14.
+# OpenShift 4.17+ ships with crun as default; verify with:
+#   oc debug node/master-0 -- chroot /host crictl info | grep -i runtime
+#
+# Apply to master MCP since this is a single-node cluster where master=worker.
+# WARNING: this triggers a MachineConfig update which will REBOOT the node.
+# Apply before deploying GitLab to avoid interruption.
+#
+# Apply with: oc apply -f optional/01-containerruntimeconfig.yaml
+apiVersion: machineconfiguration.openshift.io/v1
+kind: ContainerRuntimeConfig
+metadata:
+  name: enable-crun-master
+spec:
+  machineConfigPoolSelector:
+    matchLabels:
+      pools.operator.machineconfiguration.openshift.io/master: ""
+  containerRuntimeConfig:
+    defaultRuntime: crun

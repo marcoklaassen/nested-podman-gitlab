@@ -1,0 +1,77 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitlab-runner-config
+  namespace: gitlab
+data:
+  config.toml: |
+    concurrent = 10
+    check_interval = 0
+    shutdown_timeout = 0
+
+    [session_server]
+      session_timeout = 1800
+
+    [[runners]]
+      name = "nested-podman-runner"
+      url = "http://gitlab-ce.gitlab.svc.cluster.local"
+      # Token substituted at runtime from the gitlab-runner-token secret
+      token = "__RUNNER_TOKEN__"
+      executor = "kubernetes"
+      # NOTE: pre_clone_script is NOT executed by the Kubernetes executor
+      # when using the attach strategy (Runner 19.6+). Socket startup is
+      # handled via .gitlab/ci/podman-setup.yml (default: before_script)
+      # which developers include with one line in their .gitlab-ci.yml.
+      environment = [
+        "TESTCONTAINERS_RYUK_DISABLED=true",
+        "DOCKER_TLS_CERTDIR=",
+        "DOCKER_HOST=unix:///tmp/podman/podman.sock",
+      ]
+
+      [runners.kubernetes]
+        namespace = "gitlab"
+        image = "registry.access.redhat.com/ubi9/ubi:latest"
+        service_account = "gitlab-runner-jobs"
+        image_pull_policy = "always"
+        # Explicit pull secrets needed for the OCP internal registry; the
+        # runner does not automatically inherit the SA's imagePullSecrets.
+        image_pull_secrets = ["gitlab-runner-jobs-dockercfg-rpdt6"]
+        # Native hostUsers support added in GitLab Runner 19.6.0 (MR !6557).
+        # Setting false puts each job pod in its own Linux user namespace,
+        # which allows container_engine_t processes to mount proc for nested
+        # containers — the proper design intent of the nested-container SCC.
+        host_users = false
+        # Allow up to 10 minutes for the pod to start. The 1.2 GB builder image
+        # takes ~45s to pull; combined with init-permissions this can exceed the
+        # default 180s timeout especially after cluster churn.
+        poll_timeout = 600
+
+      # CRI-O device annotations to expose /dev/fuse (fuse-overlayfs storage)
+      # and /dev/net/tun (networking for nested containers)
+      [runners.kubernetes.pod_annotations]
+        "io.kubernetes.cri-o.Devices" = "/dev/fuse,/dev/net/tun"
+
+      # Build container security context.
+      # allowPrivilegeEscalation + SETUID/SETGID/CHOWN: required by newuidmap/newgidmap
+      # so rootless Podman can write uid_map when creating nested container user namespaces.
+      # proc_mount: sets procMount:Unmasked so CRI-O doesn't mask /proc for the
+      # nested container's private PID namespace.  TOML key is "proc_mount" (not
+      # "proc_mount_type").  The procmount-webhook (09-webhook.yaml) is a belt-and-
+      # suspenders fallback that injects it via MutatingAdmissionWebhook in case the
+      # runner zeroes the field during internal security context reconstruction.
+      [runners.kubernetes.build_container_security_context]
+        allow_privilege_escalation = true
+        proc_mount = "Unmasked"
+
+      [runners.kubernetes.build_container_security_context.capabilities]
+        add = ["SETUID", "SETGID", "CHOWN"]
+
+    [[runners.kubernetes.volumes.empty_dir]]
+      name = "containers"
+      mount_path = "/var/lib/containers"
+      medium = "Memory"
+
+    [[runners.kubernetes.volumes.empty_dir]]
+      name = "podman-run"
+      mount_path = "/run"
+      medium = "Memory"
